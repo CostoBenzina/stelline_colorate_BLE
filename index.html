@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>LED BLE — Controllo ON/OFF</title>
+  <style>
+    :root {
+      --bg: #121214;
+      --card: #1e1e24;
+      --text: #f4f4f6;
+      --muted: #9a9aa6;
+      --on: #22c55e;
+      --off: #ef4444;
+      --accent: #3b82f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+    }
+    .panel {
+      width: 100%;
+      max-width: 380px;
+      background: var(--card);
+      border-radius: 20px;
+      padding: 1.5rem;
+      display: grid;
+      gap: 1.25rem;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 600;
+    }
+    .badge {
+      font-size: 0.78rem;
+      padding: 0.3rem 0.65rem;
+      border-radius: 999px;
+      background: #2c2c35;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .badge.connected {
+      background: rgba(34, 197, 94, 0.16);
+      color: #4ade80;
+    }
+    .conn-row {
+      display: flex;
+      gap: 0.6rem;
+    }
+    button {
+      border: none;
+      border-radius: 12px;
+      font-size: 1rem;
+      font-weight: 600;
+      padding: 0.9rem 1rem;
+      cursor: pointer;
+      transition: transform 0.08s ease, opacity 0.15s ease;
+    }
+    button:active:not(:disabled) { transform: scale(0.97); }
+    button:disabled { opacity: 0.35; cursor: not-allowed; }
+    #btnConnect {
+      flex: 1;
+      background: var(--accent);
+      color: #fff;
+    }
+    #btnDisconnect {
+      background: #2c2c35;
+      color: var(--text);
+    }
+    .power-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.9rem;
+    }
+    .power-btn {
+      padding: 2rem 1rem;
+      font-size: 1.2rem;
+      border-radius: 16px;
+      color: #fff;
+    }
+    #btnOn { background: var(--on); }
+    #btnOff { background: var(--off); }
+    #log {
+      font-size: 0.82rem;
+      color: var(--muted);
+      text-align: center;
+      min-height: 1.2em;
+    }
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <header>
+      <h1>LEDBLE-04179D</h1>
+      <span id="badge" class="badge">Disconnesso</span>
+    </header>
+
+    <div class="conn-row">
+      <button id="btnConnect">Connetti BLE</button>
+      <button id="btnDisconnect" disabled>Disconnetti</button>
+    </div>
+
+    <div class="power-grid">
+      <button id="btnOn" class="power-btn" disabled>ACCENDI</button>
+      <button id="btnOff" class="power-btn" disabled>SPEGNI</button>
+    </div>
+
+    <div id="log">Pronto per la connessione.</div>
+  </main>
+
+  <script>
+    const SERVICE_UUID = 0xffe0;
+    const CHAR_UUID = 0xffe1;
+    const CMD_ON = new Uint8Array([0x7e, 0x04, 0x04, 0x01, 0x00, 0x00, 0x00, 0xff, 0xef]);
+    const CMD_OFF = new Uint8Array([0x7e, 0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0xff, 0xef]);
+
+    let bleDevice = null;
+    let writeChar = null;
+    let writeQueue = Promise.resolve();
+
+    const badge = document.getElementById("badge");
+    const logEl = document.getElementById("log");
+    const btnConnect = document.getElementById("btnConnect");
+    const btnDisconnect = document.getElementById("btnDisconnect");
+    const btnOn = document.getElementById("btnOn");
+    const btnOff = document.getElementById("btnOff");
+
+    function updateUi(connected, deviceName = "") {
+      badge.textContent = connected ? `Connesso (${deviceName})` : "Disconnesso";
+      badge.classList.toggle("connected", connected);
+      btnConnect.disabled = connected;
+      btnDisconnect.disabled = !connected;
+      btnOn.disabled = !connected;
+      btnOff.disabled = !connected;
+    }
+
+    function enqueueWrite(payload, label) {
+      writeQueue = writeQueue.then(async () => {
+        if (!writeChar) return;
+        try {
+          if (writeChar.properties.writeWithoutResponse && writeChar.writeValueWithoutResponse) {
+            await writeChar.writeValueWithoutResponse(payload);
+          } else {
+            await writeChar.writeValueWithResponse(payload);
+          }
+          logEl.textContent = `Comando ${label} inviato.`;
+          await new Promise((r) => setTimeout(r, 60));
+        } catch (err) {
+          logEl.textContent = `Errore invio: ${err.message}`;
+        }
+      });
+    }
+
+    btnConnect.addEventListener("click", async () => {
+      if (!navigator.bluetooth) {
+        logEl.textContent = "Web Bluetooth non supportato da questo browser.";
+        return;
+      }
+      try {
+        logEl.textContent = "Ricerca dispositivo in corso...";
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "LEDBLE" }, { namePrefix: "LED" }],
+          optionalServices: [SERVICE_UUID],
+        });
+
+        bleDevice.addEventListener("gattserverdisconnected", () => {
+          writeChar = null;
+          updateUi(false);
+          logEl.textContent = "Disconnesso dal controller.";
+        });
+
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        writeChar = await service.getCharacteristic(CHAR_UUID);
+
+        updateUi(true, bleDevice.name || "LEDBLE");
+        logEl.textContent = "Connesso e pronto.";
+      } catch (err) {
+        updateUi(false);
+        logEl.textContent = `Connessione annullata o fallita: ${err.message}`;
+      }
+    });
+
+    btnDisconnect.addEventListener("click", () => {
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+      }
+    });
+
+    btnOn.addEventListener("click", () => enqueueWrite(CMD_ON, "ACCENDI"));
+    btnOff.addEventListener("click", () => enqueueWrite(CMD_OFF, "SPEGNI"));
+  </script>
+</body>
+</html>
