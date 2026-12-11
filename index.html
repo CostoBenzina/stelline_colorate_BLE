@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>LED BLE — Controllo ON/OFF</title>
+  <title>Stelline colorate — Controllo BLE</title>
   <style>
     :root {
       --bg: #121214;
       --card: #1e1e24;
       --text: #f4f4f6;
       --muted: #9a9aa6;
+      --border: #2e2e38;
       --on: #22c55e;
       --off: #ef4444;
       --accent: #3b82f6;
@@ -28,7 +29,7 @@
     }
     .panel {
       width: 100%;
-      max-width: 380px;
+      max-width: 400px;
       background: var(--card);
       border-radius: 20px;
       padding: 1.5rem;
@@ -46,6 +47,11 @@
       margin: 0;
       font-size: 1.15rem;
       font-weight: 600;
+    }
+    .subtitle {
+      margin: 0.2rem 0 0;
+      font-size: 0.8rem;
+      color: var(--muted);
     }
     .badge {
       font-size: 0.78rem;
@@ -70,10 +76,16 @@
       font-weight: 600;
       padding: 0.9rem 1rem;
       cursor: pointer;
-      transition: transform 0.08s ease, opacity 0.15s ease;
+      transition: transform 0.08s ease, opacity 0.2s ease, filter 0.2s ease;
     }
     button:active:not(:disabled) { transform: scale(0.97); }
-    button:disabled { opacity: 0.35; cursor: not-allowed; }
+    button:disabled {
+      opacity: 0.22;
+      filter: grayscale(0.75) saturate(0.35);
+      cursor: not-allowed;
+      pointer-events: none;
+      box-shadow: none;
+    }
     #btnConnect {
       flex: 1;
       background: var(--accent);
@@ -102,12 +114,34 @@
       text-align: center;
       min-height: 1.2em;
     }
+    .guide {
+      border-top: 1px solid var(--border);
+      padding-top: 1rem;
+    }
+    .guide h2 {
+      margin: 0 0 0.5rem;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .guide ol {
+      margin: 0;
+      padding-left: 1.15rem;
+      display: grid;
+      gap: 0.4rem;
+      font-size: 0.82rem;
+      line-height: 1.35;
+      color: var(--muted);
+    }
   </style>
 </head>
 <body>
   <main class="panel">
     <header>
-      <h1>LEDBLE-04179D</h1>
+      <div>
+        <h1>Stelline colorate</h1>
+        <p class="subtitle">LEDBLE-04179D</p>
+      </div>
       <span id="badge" class="badge">Disconnesso</span>
     </header>
 
@@ -122,17 +156,29 @@
     </div>
 
     <div id="log">Pronto per la connessione.</div>
+
+    <section class="guide" aria-label="Come si usa">
+      <h2>Come si usa</h2>
+      <ol>
+        <li>Tocca <strong>Connetti BLE</strong> e seleziona <strong>LEDBLE-04179D</strong> (concedi eventuali autorizzazioni).</li>
+        <li>Premi <strong>ACCENDI</strong> o <strong>SPEGNI</strong>.</li>
+        <li>Dopo circa 2 secondi la web app si disconnetterà automaticamente.</li>
+        <li>Ripeti i passaggi per inviare nuovi comandi.</li>
+      </ol>
+    </section>
   </main>
 
   <script>
     const SERVICE_UUID = 0xffe0;
     const CHAR_UUID = 0xffe1;
+    const AUTO_DISCONNECT_MS = 2000; // ~2 secondi dopo l'ultimo comando
     const CMD_ON = new Uint8Array([0x7e, 0x04, 0x04, 0x01, 0x00, 0x00, 0x00, 0xff, 0xef]);
     const CMD_OFF = new Uint8Array([0x7e, 0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0xff, 0xef]);
 
     let bleDevice = null;
     let writeChar = null;
     let writeQueue = Promise.resolve();
+    let autoDisconnectTimer = null;
 
     const badge = document.getElementById("badge");
     const logEl = document.getElementById("log");
@@ -140,6 +186,24 @@
     const btnDisconnect = document.getElementById("btnDisconnect");
     const btnOn = document.getElementById("btnOn");
     const btnOff = document.getElementById("btnOff");
+
+    function clearAutoDisconnectTimer() {
+      if (autoDisconnectTimer !== null) {
+        clearTimeout(autoDisconnectTimer);
+        autoDisconnectTimer = null;
+      }
+    }
+
+    function scheduleAutoDisconnect() {
+      clearAutoDisconnectTimer();
+      autoDisconnectTimer = setTimeout(() => {
+        autoDisconnectTimer = null;
+        if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+          logEl.textContent = "Disconnessione automatica...";
+          bleDevice.gatt.disconnect();
+        }
+      }, AUTO_DISCONNECT_MS);
+    }
 
     function updateUi(connected, deviceName = "") {
       badge.textContent = connected ? `Connesso (${deviceName})` : "Disconnesso";
@@ -159,7 +223,8 @@
           } else {
             await writeChar.writeValueWithResponse(payload);
           }
-          logEl.textContent = `Comando ${label} inviato.`;
+          logEl.textContent = `Comando ${label} inviato. Disconnessione tra ~2 s...`;
+          scheduleAutoDisconnect();
           await new Promise((r) => setTimeout(r, 60));
         } catch (err) {
           logEl.textContent = `Errore invio: ${err.message}`;
@@ -173,6 +238,7 @@
         return;
       }
       try {
+        clearAutoDisconnectTimer();
         logEl.textContent = "Ricerca dispositivo in corso...";
         bleDevice = await navigator.bluetooth.requestDevice({
           filters: [{ namePrefix: "LEDBLE" }, { namePrefix: "LED" }],
@@ -180,9 +246,10 @@
         });
 
         bleDevice.addEventListener("gattserverdisconnected", () => {
+          clearAutoDisconnectTimer();
           writeChar = null;
           updateUi(false);
-          logEl.textContent = "Disconnesso dal controller.";
+          logEl.textContent = "Disconnesso: dispositivo libero.";
         });
 
         const server = await bleDevice.gatt.connect();
@@ -192,12 +259,14 @@
         updateUi(true, bleDevice.name || "LEDBLE");
         logEl.textContent = "Connesso e pronto.";
       } catch (err) {
+        clearAutoDisconnectTimer();
         updateUi(false);
         logEl.textContent = `Connessione annullata o fallita: ${err.message}`;
       }
     });
 
     btnDisconnect.addEventListener("click", () => {
+      clearAutoDisconnectTimer();
       if (bleDevice && bleDevice.gatt.connected) {
         bleDevice.gatt.disconnect();
       }
